@@ -3,6 +3,18 @@
 记录 v1 的功能、真机测试发现并修复的问题、以及后续增强。便于排查与维护。
 设计依据：`docs/superpowers/specs/2026-08-14-adb-gui-design.md`。
 
+## v2 — 2026-12-15 技术债清理（录制 / mDNS / 仓库拆分）
+
+集中清掉 v2 各轮终审遗留的 can-ride 项。均按 CLAUDE.md 走 TDD（先红后绿），`:core:test` + `:desktop:test` 全绿。
+
+- **mDNS 幽灵服务**（`MdnsScanner`）：`stop()` 立即清空 `services`；`start()` 在新会话开头清空 `seen` 表——重启后在 30s 过期窗口内不再复活上一会话发现的服务。`knownHosts` 中的空 host 不再触发单播探测。测试：`stop_clears_services_and_restart_does_not_revive_stale_ones`、`blank_known_hosts_are_not_probed`。
+- **录制状态诚实性**（`LogcatRecorder` / `LogcatRecordingManager`）：重连成功后清掉上次断流留下的 `RecordState.error`；写失败的 auto recorder 从 `autoStates`/内部映射移除（"后台录制中" chip 不再说谎，后续设备状态变化可正常重启录制）；`start()` 幂等补测试。热路径的 `DateTimeFormatter`/`Regex` 提升为 companion 常量；写缓冲 8KB → 64KB（UTF-8 语义不变）。
+- **关窗丢尾**（`Main.kt`）：`onCloseRequest` 用 `runBlocking` 调新增的 `LogcatRecordingManager.shutdown()`，同步等全部 recorder flush+close——关闭应用不再丢最后 ≤1s/8KB 的行。`stop()` 保持 fire-and-forget（运行时停止用），`shutdown()` 仅供退出路径。
+- **DeviceRepository 拆分**：mDNS 发布 + 已知设备自动连接 + in-flight 去重移到 `MdnsAutoConnector`，文件 389 → 348 行。纯提取，行为不变（既有 `DeviceRepositoryTest` mDNS 用例覆盖）。
+- **fixture 更名**：`mdns_adb_unidentified.*` 实为手机 `_adb-tls-connect` 报文 → `mdns_response_tls_connect_pjd110.*`（文件名不再与内容不符）。
+- **flaky 测试**：`JvmMdnsSocketSmokeTest` 原先断言 200ms 窗口内 `receive` 必为 null，本机 5353 上任何其他 mDNS 参与者发包即挂；改为"返回 null 或结构合法的报文头"，不再依赖网络静默。
+- **未做（不属清理）**：`mergeOnConnect` O(n²)（N 小，无实际影响）；mDNS bind 失败的临时端口 fallback（spec §4.1 功能缺口，需新 spec）；录制中 adb 断流错误不可见（`RecordState` 无 UI 面，属功能）。
+
 ## v2 — 2026-12-15 文件/目录选择器换回现代 Explorer 风格（带地址栏，可直接输入路径）
 
 症状：设置页「浏览」、APK 安装、导出/保存等所有选择器都是老式对话框（"Look in:" 下拉 + 逐级点击），没有顶部可直接输入/粘贴完整路径的地址栏。
