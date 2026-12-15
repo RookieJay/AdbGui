@@ -228,6 +228,23 @@ class LogcatRecordingManagerTest {
         advanceUntilIdle()
     }
 
+    @Test fun shutdown_flushes_everything_before_returning() = runTest {
+        // 应用退出路径：普通 stop() 是 fire-and-forget，进程退出前可能丢掉最后 ≤1s/8KB 尾行。
+        // shutdown() 必须同步等到所有 recorder 收尾完成（文件可读、状态清空）。
+        val runner = FakeAdbProcessRunner(); runner.setStreamLines(listOf(line1))
+        val dir = Files.createTempDirectory("adbgui-rec")
+        val tracker = FakeTracker()
+        val m = manager(runner, this, dir, tracker)
+        tracker.devices.value = listOf(DeviceSnapshot("abc", DeviceStatus.ONLINE))
+        advanceUntilIdle()
+        assertTrue(m.autoStates.value.containsKey("abc"))
+        m.shutdown()
+        assertEquals(0, m.autoStates.value.size)
+        val file = dir.resolve("auto").toFile().listFiles { f -> f.name.startsWith("abc_") }!!.single()
+        assertTrue(Files.readString(file.toPath()).contains(line1),
+            "shutdown 返回时已写行必须全部落盘")
+    }
+
     @Test fun stop_all_stops_manual() = runTest {
         val runner = FakeAdbProcessRunner(); runner.setStreamLines(listOf(line1))
         val dir = Files.createTempDirectory("adbgui-rec")

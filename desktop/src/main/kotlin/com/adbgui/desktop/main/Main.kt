@@ -121,7 +121,12 @@ fun main() = application {
             }
         }
     }
-    Window(onCloseRequest = ::exitApplication, title = Strings.t("app_title")) {
+    Window(onCloseRequest = {
+        // 退出前同步停录制并等 flush：普通 stop() 是 fire-and-forget，进程退出会丢掉
+        // 最后 ≤1s 缓冲的行（spec §7 的边界改成"关窗即落盘"）。
+        runBlocking { logcatRecording.shutdown() }
+        exitApplication()
+    }, title = Strings.t("app_title")) {
         // Guard Compose's own copy path (SelectableText/SelectionContainer Ctrl+C): while another
         // process holds the Windows clipboard, the AWT write throws "cannot open system clipboard"
         // — unguarded it escaped the key event and killed the app (2026-10-13).

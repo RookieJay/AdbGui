@@ -148,6 +148,13 @@ class LogcatRecordingManager(
     }
 
     fun stop() {
+        scope.launch { shutdown() }
+    }
+
+    /** 应用退出前的同步收尾：停止并等所有 recorder flush+close。普通 [stop] 是
+     *  fire-and-forget —— 进程在协程跑完前退出会丢掉最后 ≤1s 的缓冲尾行。
+     *  由 Main 的 onCloseRequest 用 runBlocking 调用。 */
+    suspend fun shutdown() {
         observerJob?.cancel(); observerJob = null
         watchdogJob?.cancel(); watchdogJob = null
         manualJob?.cancel(); manualJob = null
@@ -156,19 +163,14 @@ class LogcatRecordingManager(
         manualRecorder = null
         manualFile = null
         if (rec != null && file != null) {
-            scope.launch {
-                rec.stop(null)
-                val finalState = rec.state.value
-                _manualState.value = ManualRecordState.Stopped(
-                    file, finalState.lineCount, finalState.bytesWritten, finalState.stopReason
-                )
-            }
+            rec.stop(null)
+            val finalState = rec.state.value
+            _manualState.value = ManualRecordState.Stopped(
+                file, finalState.lineCount, finalState.bytesWritten, finalState.stopReason
+            )
         }
-        scope.launch {
-            mutex.withLock {
-                val serials = autoRecorders.keys.toList()
-                serials.forEach { stopAutoLocked(it) }
-            }
+        mutex.withLock {
+            autoRecorders.keys.toList().forEach { stopAutoLocked(it) }
         }
     }
 
