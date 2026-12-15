@@ -3,6 +3,18 @@
 记录 v1 的功能、真机测试发现并修复的问题、以及后续增强。便于排查与维护。
 设计依据：`docs/superpowers/specs/2026-08-14-adb-gui-design.md`。
 
+## v2 — 2026-12-15 覆盖安装 Error 1926 风暴：`<盘符>\Config.Msi` ACL 是根因
+
+症状：覆盖安装（应用内升级或手动装新 MSI）逐文件弹 `Error 1926. Could not set file security for file '<盘符>\Config.Msi\*.rbf'`（Error 5 / 1307），安装最终能完成，但对话框风暴持续了几周。2026-09-22 的修复只覆盖「同版本维护重装」，跨版本升级这条路径没被覆盖。
+
+**取证（2026-12-15）**：事件日志 `MsiInstaller` 11926 —— 2026-09-30 15:41 一次卸载重试产生 204 条（Error 5），2026-11-16 10:49 应用内升级到 1.3.1 产生上百条（Error 1307），两次安装最终都 status 0。本机 `D:\Config.Msi` 存在（2026-09-30 15:41:39 创建），但当前用户**连读 ACL / 写文件都被拒绝**，目录内 614 个 `.rbf` 残留。`D:\` 根 ACL 对 `Authenticated Users` 有 Modify —— 说明这个目录不该是普通用户写不进去的。
+
+**根因**：该卷根的 `Config.Msi` 被提升（管理员）上下文的安装事务留下只授权 Administrators 组的 ACL。此后非提升的 per-user 安装/升级在备份被覆盖文件时必须往该目录写 `.rbf` 并给每个备份设置安全描述符——非提升令牌里 Administrators 是 deny-only → 逐文件 `Error 1926`。上一次的「同版本重装」都是 1926，这次的跨版本升级走了同一条备份路径。安装本身不失败（1926 是非致命警告），失败的是体验。
+
+- **修复 A（代码）**：`MsiUpgrader.buildParameters` 追加 `MSIFASTINSTALL=7`（NoRestorePoint|DisableRollback|ReduceFileIo，Windows Installer 5.0+）。DisableRollback 使 Installer 不产生回滚备份文件，从机制上绕开 `Config.Msi`；顺带省去还原点与冗余 IO。代价：安装中途失败不可回滚——per-user 小应用可接受（重装即可）。`MsiUpgraderTest` 全部断言更新 + 新增一例回归说明该根因；`:core:test` + `:desktop:test` 全绿。
+- **修复 B（运维，一次性，需管理员）**：删除僵尸 `D:\Config.Msi`（614 个 `.rbf` + 目录）。确认无进行中安装事务（无 `Installer\InProgress`、无 msiexec 进程）、无挂起重启，`dir /a` 可列目录、内容均为历史事务遗留备份，删除安全。之后 Installer 会以当前用户身份重建，ACL 正常。
+- **注意**：手动双击 MSI 覆盖安装不经过应用的 `MsiUpgrader`，拿不到 `MSIFASTINSTALL=7`，仍依赖清理 B；清理完成前手动安装仍会出现 1926。另外，任何软件以管理员身份在本盘安装后都可能再次重建坏 ACL 的 `Config.Msi`——届时同样删掉即可。
+
 ## v2 — 2026-11-04 手动断开的设备被自动回连复活（用户意图抑制）
 
 用户点「断开」后设备 5 秒内被 `WirelessReconnector` 自动连回（更早还叠加 mDNS 路径 10 秒内复活）。根因：`DeviceRepository.disconnect` 只透传 `adb disconnect`，不留任何状态；两条自动连接路径都只看「设备不在线 + 在历史里」，无法区分「掉线待救」与「用户主动断开」——而手机无线调试端口始终在监听，谁 connect 都成功。
