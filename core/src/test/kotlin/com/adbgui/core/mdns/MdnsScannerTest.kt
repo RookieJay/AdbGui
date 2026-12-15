@@ -100,6 +100,39 @@ class MdnsScannerTest {
     }
 
     @Test
+    fun stop_clears_services_and_restart_does_not_revive_stale_ones() = runTest {
+        // Seen-entry regression: stop/start within the 30s expiry window used to republish
+        // services discovered by the previous session (ghost devices in the UI).
+        val socket = FakeMdnsSocket()
+        val scanner = MdnsScanner(socket, debugLogger(), backgroundScope, Dispatchers.Unconfined, clock = { testScheduler.currentTime })
+        scanner.start()
+        advanceTimeBy(1_000)
+        socket.emit(phonePacket)
+        advanceTimeBy(1_000)
+        assertEquals(1, scanner.services.value.size)
+        scanner.stop()
+        assertEquals(0, scanner.services.value.size)
+        scanner.start()
+        advanceTimeBy(1_000)
+        assertEquals(0, scanner.services.value.size)          // 旧 seen 已被清空
+        scanner.stop()
+    }
+
+    @Test
+    fun blank_known_hosts_are_not_probed() = runTest {
+        val socket = FakeMdnsSocket()
+        val scanner = MdnsScanner(
+            socket, debugLogger(), backgroundScope, Dispatchers.Unconfined,
+            { testScheduler.currentTime },
+            knownHosts = { setOf("", "10.0.5.221") },
+        )
+        scanner.start()
+        advanceTimeBy(1_000)
+        assertEquals(listOf("_adb-tls-connect._tcp" to "10.0.5.221"), socket.unicastProbes)
+        scanner.stop()
+    }
+
+    @Test
     fun malformed_packet_is_logged_and_skipped() = runTest {
         val socket = FakeMdnsSocket()
         val logger = debugLogger()

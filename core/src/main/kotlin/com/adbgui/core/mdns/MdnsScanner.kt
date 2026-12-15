@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +39,6 @@ class MdnsScanner(
     val services: StateFlow<List<MdnsService>> = _services.asStateFlow()
 
     private var job: Job? = null
-    private var probeJob: Job? = null
 
     // runLoop 协程与 probeLoop 协程都会写 seen —— Mutex 保护（跨线程可变状态规范）
     private val seenMutex = Mutex()
@@ -46,13 +46,22 @@ class MdnsScanner(
 
     fun start() {
         if (job?.isActive == true) return
-        job = scope.launch { runLoop() }
-        if (probeJob?.isActive != true) probeJob = scope.launch { probeLoop() }
+        job = scope.launch {
+            // 每次（重）启动都是新会话：丢弃上一会话的 seen，否则 30s 过期窗口内旧服务
+            // 会被重新发布（幽灵设备）。清空必须在启动两个 loop 之前完成。
+            seenMutex.withLock { seen.clear() }
+            _services.value = emptyList()
+            coroutineScope {
+                launch { runLoop() }
+                launch { probeLoop() }
+            }
+        }
     }
 
     fun stop() {
         job?.cancel(); job = null
-        probeJob?.cancel(); probeJob = null
+        // StateFlow.value 线程安全：停立即生效，不让 UI 在 stop 后继续看到 30s 内的残留服务。
+        _services.value = emptyList()
     }
 
     private suspend fun runLoop() {
@@ -109,7 +118,7 @@ class MdnsScanner(
                 logger.debug("mdns: knownHosts threw (${t::class.simpleName}: ${t.message}); skip round")
                 emptySet()
             }
-            hosts.forEach { host ->
+            hosts.filter { it.isNotBlank() }.forEach { host ->
                 val pkt = socket.probeUnicast(SERVICE_TLS, host, PROBE_TIMEOUT_MS)
                 if (pkt == null) {
                     logger.debug("mdns: unicast probe $host timed out")
