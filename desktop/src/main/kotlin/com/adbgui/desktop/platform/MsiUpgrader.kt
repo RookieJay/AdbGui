@@ -17,6 +17,11 @@ import java.io.IOException
  *   判命令行非法（实测退出码 1639）弹帮助框（2026-09-24 复现）。ShellExecute 的参数是
  *   原始字符串，没有 argv 引号转换层，可精确产出值引号形式。
  * - 调用方在 launch 后必须 exitProcess(0) 释放已安装文件锁。
+ * - 传 `MSIFASTINSTALL=7`（NoRestorePoint|DisableRollback|ReduceFileIo）：Installer 不为被覆盖
+ *   文件产生回滚备份。升级/重装备份会写进 `<安装盘>\Config.Msi\*.rbf`；该目录若被提升安装
+ *   留下只授权管理员组的 ACL（2026-12-15 取证本机 D:\Config.Msi 残留），非提升进程给每个
+ *   备份设安全描述符都失败 → 逐文件弹 Error 1926（Error 5/1307），安装实际能完成但对话框风暴。
+ *   关掉回滚备份即绕开这条路径；代价是安装失败时无法回滚（per-user 小应用可接受，重装即可）。
  */
 open class MsiUpgrader(private val logger: Logger? = null) {
     open fun launch(msiPath: String) {
@@ -32,6 +37,10 @@ open class MsiUpgrader(private val logger: Logger? = null) {
     fun buildParameters(msiPath: String): String {
         val params = StringBuilder("/i \"").append(File(msiPath).absolutePath).append('"')
         InstalledDir.detect()?.let { params.append(" INSTALLDIR=\"").append(it).append('"') }
-        return params.toString()
+        return params.append(" $FAST_INSTALL").toString()
+    }
+
+    private companion object {
+        const val FAST_INSTALL = "MSIFASTINSTALL=7"
     }
 }

@@ -28,7 +28,7 @@ class MsiUpgraderTest {
         File(installDir, "AdbGui.exe").createNewFile()
         System.setProperty(PROPERTY, File(appDir, "resources").absolutePath)
         assertEquals(
-            "/i \"X:\\tmp\\new.msi\" INSTALLDIR=\"${installDir.absolutePath}\"",
+            "/i \"X:\\tmp\\new.msi\" INSTALLDIR=\"${installDir.absolutePath}\" MSIFASTINSTALL=7",
             MsiUpgrader().buildParameters("X:\\tmp\\new.msi"),
         )
     }
@@ -61,15 +61,25 @@ class MsiUpgraderTest {
         File(installDir, "AdbGui.exe").createNewFile()
         System.setProperty(PROPERTY, File(jpackageApp, "resources").absolutePath)
         assertEquals(
-            "/i \"X:\\tmp\\new.msi\" INSTALLDIR=\"${installDir.absolutePath}\"",
+            "/i \"X:\\tmp\\new.msi\" INSTALLDIR=\"${installDir.absolutePath}\" MSIFASTINSTALL=7",
             MsiUpgrader().buildParameters("X:\\tmp\\new.msi"),
         )
+    }
+
+    @Test fun parameters_disable_rollback_backups_to_avoid_config_msi_1926() {
+        // 2026-12-15 取证：<安装盘>\Config.Msi 若被提升安装留下只授权管理员组的 ACL
+        // （本机 D:\Config.Msi，2026-09-30 遗留空目录），非提升升级时 Installer 给每个
+        // 备份 .rbf 设置安全描述符都会失败 → 逐文件弹 Error 1926（Error 5/1307）。
+        // MSIFASTINSTALL=7（NoRestorePoint|DisableRollback|ReduceFileIo）不产生回滚备份文件，
+        // 从机制上绕开该路径。
+        System.clearProperty(PROPERTY)
+        assertEquals(true, MsiUpgrader().buildParameters("X:\\tmp\\new.msi").endsWith(" MSIFASTINSTALL=7"))
     }
 
     @Test fun parameters_omits_installdir_when_resources_dir_unset() {
         System.clearProperty(PROPERTY)
         assertEquals(
-            "/i \"X:\\tmp\\new.msi\"",
+            "/i \"X:\\tmp\\new.msi\" MSIFASTINSTALL=7",
             MsiUpgrader().buildParameters("X:\\tmp\\new.msi"),
         )
     }
@@ -81,7 +91,7 @@ class MsiUpgraderTest {
         val tmpResources = File(tmp, "resources").apply { mkdirs() }
         System.setProperty(PROPERTY, tmpResources.absolutePath)
         assertEquals(
-            "/i \"X:\\tmp\\new.msi\"",
+            "/i \"X:\\tmp\\new.msi\" MSIFASTINSTALL=7",
             MsiUpgrader().buildParameters("X:\\tmp\\new.msi"),
         )
     }
