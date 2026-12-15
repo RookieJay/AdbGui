@@ -397,6 +397,14 @@ fun SettingsScreen(
                     Strings.t("update_current_version").format(AppMeta.APP_VERSION),
                     style = MaterialTheme.typography.caption,
                 )
+                updateVm.blockedConfigMsi?.let { path ->
+                    // 目录存在但当前用户不可写 → 手动覆盖安装会逐文件弹 Error 1926（CHANGELOG 2026-12-15）
+                    Text(
+                        Strings.t("update_config_msi_warning").format(path),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.error,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = settings.update.checkOnStartup,

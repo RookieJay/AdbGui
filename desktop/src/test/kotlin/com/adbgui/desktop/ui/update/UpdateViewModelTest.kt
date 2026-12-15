@@ -85,11 +85,18 @@ class UpdateViewModelTest {
         appLauncher: InstalledAppLauncher = FakeAppLauncher(),
         exit: (Int) -> Nothing = { throw CancellationException("exit ${it}") },
         io: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+        blockedConfigMsi: String? = null,
     ): Triple<UpdateViewModel, SettingsStore, UpdateChecker> {
         val dir = Files.createTempDirectory("uvm")
         val store = SettingsStore(dir, io = kotlinx.coroutines.Dispatchers.Unconfined)
         val checker = UpdateChecker(FakeFetcher(fetcherText), current, NoopLogger)
-        return Triple(UpdateViewModel(checker, store, scope, downloader, msiUpgrader, notifier, installedProbe, appLauncher, exit, io), store, checker)
+        return Triple(UpdateViewModel(checker, store, scope, downloader, msiUpgrader, notifier, installedProbe, appLauncher, exit, io, blockedConfigMsi), store, checker)
+    }
+
+    @Test fun exposes_blocked_config_msi_for_settings_hint() = runTest {
+        // 设置页据此内联提示"手动安装会弹 Error 1926"（CHANGELOG 2026-12-15）
+        val (vm, _, _) = buildVm(this, manifestJson("1.1.0"), blockedConfigMsi = "D:\\Config.Msi")
+        assertEquals("D:\\Config.Msi", vm.blockedConfigMsi)
     }
 
     @Test fun check_finds_update() = runTest {

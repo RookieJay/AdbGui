@@ -504,6 +504,7 @@ object Strings {
         "update_source_custom" to "自定义…",
         "update_source_custom_url" to "清单 URL (latest.json)",
         "update_source_custom_hint" to "用于本地测试：起一个静态服务器（如 python -m http.server），放 latest.json + MSI",
+        "update_config_msi_warning" to "系统目录 %s 当前账号不可写，手动安装 MSI 会逐文件弹出 Error 1926；请用管理员权限删除该目录后再安装。",
     )
 
     private val en: Map<String, String> = mapOf(
@@ -995,6 +996,7 @@ Click "Remove All" when done to clean up.""",
         "update_source_custom" to "Custom…",
         "update_source_custom_url" to "Manifest URL (latest.json)",
         "update_source_custom_hint" to "For local testing: run a static server (e.g. python -m http.server) serving latest.json + MSI",
+        "update_config_msi_warning" to "System directory %s is not writable by your account; installing the MSI manually will pop one Error 1926 per file. Delete it with administrator rights first.",
     )
 
     private val maps = mapOf(Locale.ZH to zh, Locale.EN to en)

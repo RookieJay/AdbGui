@@ -9,6 +9,7 @@ import com.adbgui.core.update.UpdateManifest
 import com.adbgui.core.update.UpdateSource
 import com.adbgui.core.update.UpdateSourceRegistry
 import com.adbgui.core.update.UpdateVersionComparer
+import com.adbgui.desktop.platform.ConfigMsiProbe
 import com.adbgui.desktop.platform.InstalledAppLauncher
 import com.adbgui.desktop.platform.InstalledAppVersionProbe
 import com.adbgui.desktop.platform.InstalledDir
@@ -51,6 +52,8 @@ class UpdateViewModel(
     private val appLauncher: InstalledAppLauncher,
     private val exit: (Int) -> Nothing = ::exitProcess,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** 安装盘卷根 Config.Msi 不可写时的路径（手动装 MSI 会逐文件弹 Error 1926），健康机器为 null。 */
+    val blockedConfigMsi: String? = ConfigMsiProbe.blocked(),
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state = _state.asStateFlow()
