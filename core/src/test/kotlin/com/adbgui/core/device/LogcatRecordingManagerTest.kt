@@ -335,6 +335,23 @@ class LogcatRecordingManagerTest {
         advanceUntilIdle()
     }
 
+    @Test fun failed_auto_recorder_is_removed_from_auto_states() = runTest {
+        // 写失败的 auto recorder 曾残留在 autoStates → UI 的"后台录制中" chip 与实际脱节
+        // （recorder 已死、不再写任何行）。失败是终态：应从 autoStates/内部映射里移除。
+        val runner = FakeAdbProcessRunner(); runner.setStreamLines(listOf(line1))
+        val dir = Files.createTempDirectory("adbgui-rec")
+        val autoDir = Files.createDirectories(dir.resolve("auto"))
+        Files.createDirectories(autoDir.resolve("abc_${today()}.log"))   // 目标占位成目录 → 写失败
+        val tracker = FakeTracker()
+        val m = manager(runner, this, dir, tracker)
+        tracker.devices.value = listOf(DeviceSnapshot("abc", DeviceStatus.ONLINE))
+        advanceUntilIdle()
+        assertTrue(!m.autoStates.value.containsKey("abc"),
+            "写失败的 auto 录制不应继续显示为录制中，got: ${m.autoStates.value}")
+        m.stop()
+        advanceUntilIdle()
+    }
+
     // --- latest recording file (常驻定位按钮的数据源) ---
 
     @Test fun latestRecordingFile_returns_most_recent_log_ignoring_other_files() = runTest {

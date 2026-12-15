@@ -29,6 +29,12 @@ sealed interface ManualRecordState {
     data class Stopped(val file: Path, val lineCount: Long, val bytesWritten: Long, val reason: String?) : ManualRecordState
 }
 
+/** recorder 的初始 STOPPED(0 行 0 字节、无原因) 表示"尚未起录"，不是"录制结束"——
+ *  发布它会让 UI 在起录瞬间误判。 */
+private fun RecordState.isPreStartPlaceholder(): Boolean =
+    status == RecordStatus.STOPPED && stopReason == null && error == null &&
+        lineCount == 0L && bytesWritten == 0L
+
 /** 录制编排层（spec §3.2）：手动会话（一次一个）+ 自动后台录制 + 启动清理 + 轮转续开。 */
 class LogcatRecordingManager(
     private val commands: CommandRunner,
@@ -127,9 +133,7 @@ class LogcatRecordingManager(
                 // "录制结束"。发布它会让 UI 在起录瞬间看到假 Stopped，"停止后自动弹
                 // 定位"被误触发（第二次起录时又弹一次上次的录制位置）。真实的结束
                 // 状态（用户停/断连/write_failed）带 stopReason 或进度，不受此过滤影响。
-                val bogusInitial = st.status == RecordStatus.STOPPED &&
-                    st.stopReason == null && st.error == null &&
-                    st.lineCount == 0L && st.bytesWritten == 0L
+                val bogusInitial = st.isPreStartPlaceholder()
                 if (!bogusInitial) {
                     _manualState.value = when (st.status) {
                         RecordStatus.RECORDING ->
@@ -178,16 +182,19 @@ class LogcatRecordingManager(
 
         /** serial → 文件名安全段：':'（无线 serial）与 Windows 非法字符统一 '_'（spec §3.2）。 */
         fun sanitizeSerial(serial: String): String =
-            serial.replace(":", "_").replace(Regex("""[\\/*?"<>|]"""), "_")
+            serial.replace(":", "_").replace(WINDOWS_ILLEGAL, "_")
 
         /** 品牌型号版本串 → 文件名安全段：空格/':'与 Windows 非法字符统一 '_'。 */
-        private fun fileSafe(s: String): String = s.replace(Regex("""[\s\\/*?"<>|:]"""), "_")
+        private fun fileSafe(s: String): String = WINDOWS_ILLEGAL_OR_SPACE_OR_COLON.replace(s, "_")
 
-        private fun stamp(): String =
-            LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+        private fun stamp(): String = LocalDateTime.now().format(STAMP_FORMAT)
 
-        private fun today(): String =
-            LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+        private fun today(): String = LocalDate.now().format(DAY_FORMAT)
+
+        private val WINDOWS_ILLEGAL = Regex("""[\\/*?"<>|]""")
+        private val WINDOWS_ILLEGAL_OR_SPACE_OR_COLON = Regex("""[\s\\/*?"<>|:]""")
+        private val STAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
+        private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
 
         private fun uniqueFile(path: Path): Path {
             if (!Files.exists(path)) return path
@@ -274,6 +281,18 @@ class LogcatRecordingManager(
                             val oldJob = autoJobs.remove(serial)
                             startAutoLocked(serial, forceNewFile = true)
                             oldJob?.cancel()
+                        }
+                    }
+                } else if (st.status == RecordStatus.STOPPED && !st.isPreStartPlaceholder()) {
+                    // 写失败（write_failed）等终态：recorder 已死、不会再写任何行。移除映射，
+                    // 否则"后台录制中" chip 永远亮着且 observeDevices 不会重启这台设备。
+                    mutex.withLock {
+                        if (autoRecorders[serial] === rec) {
+                            autoJobs.remove(serial)?.cancel()
+                            autoRecorders.remove(serial)
+                            autoFiles.remove(serial)
+                            _autoStates.value = _autoStates.value - serial
+                            logger.warn("auto recording for $serial stopped (${st.stopReason}: ${st.error})")
                         }
                     }
                 }
