@@ -108,6 +108,16 @@ fun SettingsScreen(
             Divider()
 
             // --- ADB path ---
+            // The adb binary actually in use (override > bundled > system PATH) — also the browse
+            // starting point when no override has been typed yet.
+            var activeAdbPath by remember { mutableStateOf<String?>(null) }
+            var adbNotFound by remember { mutableStateOf(false) }
+            LaunchedEffect(adbLocator, settings.adbPathOverride) {
+                if (adbLocator == null) { activeAdbPath = null; adbNotFound = false }
+                else runCatching { adbLocator.locate() }
+                    .onSuccess { activeAdbPath = it.path; adbNotFound = false }
+                    .onFailure { activeAdbPath = null; adbNotFound = true }
+            }
             Text(Strings.t("adb_binary_path"), style = MaterialTheme.typography.subtitle1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -122,7 +132,7 @@ fun SettingsScreen(
                 Button(onClick = {
                     val chosen = com.adbgui.desktop.platform.FileDialogs.pickFile(
                         title = Strings.t("select_adb_binary"),
-                        currentPath = adbDraft,
+                        currentPath = adbDraft.trim().ifBlank { activeAdbPath },
                     )
                     if (chosen != null) {
                         adbDraft = chosen
@@ -142,16 +152,6 @@ fun SettingsScreen(
                     vm.setAdbPath(null)
                     status = Strings.t("status_adb_cleared")
                 }) { Text(Strings.t("clear")) }
-            }
-            // The adb binary actually in use (override > bundled > system PATH), recomputed when the
-            // override changes so Apply gives immediate feedback, and the default is visible.
-            var activeAdbPath by remember { mutableStateOf<String?>(null) }
-            var adbNotFound by remember { mutableStateOf(false) }
-            LaunchedEffect(adbLocator, settings.adbPathOverride) {
-                if (adbLocator == null) { activeAdbPath = null; adbNotFound = false }
-                else runCatching { adbLocator.locate() }
-                    .onSuccess { activeAdbPath = it.path; adbNotFound = false }
-                    .onFailure { activeAdbPath = null; adbNotFound = true }
             }
             Text(
                 if (adbNotFound) Strings.t("adb_not_found")
@@ -176,7 +176,7 @@ fun SettingsScreen(
                 Button(onClick = {
                     val chosen = com.adbgui.desktop.platform.FileDialogs.pickFile(
                         title = Strings.t("select_scrcpy_binary"),
-                        currentPath = scrcpyDraft,
+                        currentPath = scrcpyDraft.trim().ifBlank { activeScrcpy },
                     )
                     if (chosen != null) {
                         scrcpyDraft = chosen

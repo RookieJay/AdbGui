@@ -5,13 +5,19 @@ import java.awt.Frame
 import java.io.File
 
 /**
- * Native file/folder pickers. After the hand-rolled IFileOpenDialog COM approach was removed
- * (unverified vtable offsets + JNA generic-invoke marshaling gaps made it crash and fall back,
- * causing a double-dialog), we use AWT directly: one reliable native dialog, no crash, no
- * second dialog. On Windows the AWT FileDialog renders the legacy "Look in:" style — that's the
- * trade-off for reliability; drag-and-drop is the modern install path in the UI.
+ * Native file/folder pickers. On Windows the modern common item dialog (`IFileOpenDialog` via
+ * [WindowsFilePicker]) is used — the Explorer-style picker with a typeable breadcrumb address
+ * bar. If COM interop is unavailable for any reason we fall back to AWT [FileDialog]
+ * (file/save/multi) or Swing `JFileChooser` (folder-only), whose legacy "Look in:" dialog is
+ * worse but always works.
  */
 object FileDialogs {
+
+    /** COM interop is 64-bit only (x64 calling convention); everything else stays on the legacy dialogs. */
+    private val useModern: Boolean by lazy {
+        System.getProperty("os.name").orEmpty().startsWith("Windows") &&
+            System.getProperty("sun.arch.data.model") == "64"
+    }
 
     /**
      * Open the native file-open dialog, auto-navigated to the directory of [currentPath] (its
@@ -19,6 +25,9 @@ object FileDialogs {
      * cancelled.
      */
     fun pickFile(title: String, currentPath: String?, filePattern: String? = null): String? {
+        modernPick(title, WindowsFilePicker.Mode.Open, parentDirOf(currentPath), leafOf(currentPath), filePattern, multi = false)
+            ?.let { return it.firstOrNull() }
+
         val dlg = FileDialog(Frame(), title, FileDialog.LOAD)
         parentDirOf(currentPath)?.let { dlg.directory = it }
         if (filePattern != null) dlg.file = filePattern  // AWT uses filename as a pattern filter hint
@@ -29,24 +38,32 @@ object FileDialogs {
 
     /**
      * Open the native save dialog, auto-navigated to the directory of [currentPath] (its
-     * parent if it points at a file), with [defaultName] pre-filled as the filename. Returns
-     * the chosen absolute path, or `null` if the user cancelled.
+     * parent if it points at a file), with [defaultName] pre-filled as the filename (falling
+     * back to the file name of [currentPath]). Returns the chosen absolute path, or `null` if
+     * the user cancelled.
      */
     fun saveFile(title: String, defaultName: String? = null, currentPath: String? = null): String? {
+        val initialName = defaultName ?: leafOf(currentPath)
+        modernPick(title, WindowsFilePicker.Mode.Save, parentDirOf(currentPath), initialName, null, multi = false)
+            ?.let { return it.firstOrNull() }
+
         val dlg = FileDialog(Frame(), title, FileDialog.SAVE)
         parentDirOf(currentPath)?.let { dlg.directory = it }
-        if (defaultName != null) dlg.file = defaultName
+        if (initialName != null) dlg.file = initialName
         dlg.isVisible = true
         val sel = dlg.file ?: return null
         return File(dlg.directory, sel).absolutePath
     }
 
     /**
-     * Open the native folder picker. AWT's [FileDialog] has no folder-only mode, so Swing
-     * [javax.swing.JFileChooser] in DIRECTORIES_ONLY is the only JDK option — kept here in the
-     * platform layer so the UI never touches Swing directly. Auto-navigates to [currentPath].
+     * Open the native folder picker. The modern dialog uses `FOS_PICKFOLDERS`; the legacy
+     * fallback is Swing `JFileChooser` in DIRECTORIES_ONLY (AWT has no folder-only mode).
+     * Auto-navigates to [currentPath].
      */
     fun pickDirectory(title: String, currentPath: String?): String? {
+        modernPick(title, WindowsFilePicker.Mode.Folder, parentDirOf(currentPath), null, null, multi = false)
+            ?.let { return it.firstOrNull() }
+
         val chooser = javax.swing.JFileChooser()
         chooser.fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
         chooser.isAcceptAllFileFilterUsed = false
@@ -64,6 +81,9 @@ object FileDialogs {
      * if the user cancelled. Used for split-APK / multi-APK install in one `install-multiple` call.
      */
     fun pickFiles(title: String, filePattern: String? = null): List<String>? {
+        modernPick(title, WindowsFilePicker.Mode.Open, null, null, filePattern, multi = true)
+            ?.let { return it.ifEmpty { null } }
+
         val dlg = FileDialog(Frame(), title, FileDialog.LOAD)
         dlg.isMultipleMode = true
         if (filePattern != null) dlg.file = filePattern  // AWT uses filename as a pattern filter hint
@@ -72,16 +92,43 @@ object FileDialogs {
         return if (files.isEmpty()) null else files.map { it.absolutePath }
     }
 
-    /** The directory to open the dialog at: [path] itself if it's a dir, else its parent. Null if
-     *  blank/unknown so the OS picks a default. */
+    /** Modern picker result, or `null` when the caller should fall back to the legacy dialog.
+     *  An empty list means the user cancelled — that must NOT trigger a second dialog. */
+    private fun modernPick(
+        title: String,
+        mode: WindowsFilePicker.Mode,
+        startDir: String?,
+        defaultName: String?,
+        pattern: String?,
+        multi: Boolean,
+    ): List<String>? {
+        if (!useModern) return null
+        // Throwable (not Exception): a broken COM call surfaces as JNA's Error; the app must
+        // survive it and still show a usable picker.
+        return try {
+            WindowsFilePicker.pick(title, mode, startDir, defaultName, pattern, multi)
+        } catch (t: Throwable) {
+            System.err.println("[FileDialogs] modern picker failed, falling back to legacy dialog: $t")
+            null
+        }
+    }
+
+    /** The directory to open the dialog at: [path] itself if it's a dir, else its parent, walking up
+     *  to the nearest directory that actually exists so a not-yet-created target (e.g. a recordings
+     *  folder) still lands near the intended place instead of the OS default. */
     private fun parentDirOf(path: String?): String? {
         if (path.isNullOrBlank()) return null
+        var dir: File? = File(path)
+        if (dir != null && !dir.isDirectory) dir = dir.parentFile
+        while (dir != null && !dir.isDirectory) dir = dir.parentFile
+        return dir?.absolutePath
+    }
+
+    /** The file name of [path] when it's not a directory; used to pre-select/pre-fill it. */
+    private fun leafOf(path: String?): String? {
+        if (path.isNullOrBlank()) return null
         val f = File(path)
-        val dir = when {
-            f.isDirectory -> f
-            f.parentFile != null -> f.parentFile
-            else -> return null
-        }
-        return dir.absolutePath
+        if (f.isDirectory) return null
+        return f.name.ifBlank { null }
     }
 }

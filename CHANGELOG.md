@@ -3,6 +3,16 @@
 记录 v1 的功能、真机测试发现并修复的问题、以及后续增强。便于排查与维护。
 设计依据：`docs/superpowers/specs/2026-08-14-adb-gui-design.md`。
 
+## v2 — 2026-12-15 文件/目录选择器换回现代 Explorer 风格（带地址栏，可直接输入路径）
+
+症状：设置页「浏览」、APK 安装、导出/保存等所有选择器都是老式对话框（"Look in:" 下拉 + 逐级点击），没有顶部可直接输入/粘贴完整路径的地址栏。
+
+- **根因**：`FileDialogs` 在 2026-08-27 退回 AWT `FileDialog`（Windows 上即 `GetOpenFileName` 旧公共对话框）+ `JFileChooser`（目录），两者都没有可编辑地址栏。当时退回是因为手写 `IFileOpenDialog` COM 方案崩溃——现在查明是三处错误常量/调用：`GetResult` 用了槽位 26（实际 20）、`SHCreateItemFromParsingName` 传 `IID_IUnknown`（返回的指针 vtable 不是 `IShellItem`，调用即崩）、`IShellItemArray::GetItemAt` 多传了一个 `REFIID`（该接口只收 `(index, out)`，多出的参数被当成输出指针写坏内存）。
+- **修复**：新增 `WinComDialog`（原生 COM 绑定）+ `WindowsFilePicker`（三条流程），`FileDialogs` 在 Windows x64 上优先走现代对话框，任何失败都在**显示前**回退旧对话框（显示后失败只返回空结果，不会弹第二次）；非 Windows/32 位保持原路径。`pickDirectory` 用 `FOS_PICKFOLDERS`，`pickFiles` 用 `FOS_ALLOWMULTISELECT` + `GetResults/IShellItemArray`，APK 选择带 `*.apk` 过滤器。
+- **起始定位**：`SetFolder` 只接受已存在目录——目标目录尚未创建（如录像目录）时现在沿父链退到**最近已存在的祖先**；目标本身是文件时用 `SetFileName` 预选中文件名（打开）/预填导出名（保存）；设置页 ADB / scrcpy 未填覆盖路径时，浏览从**当前实际生效**的二进制路径开始，而不是系统默认位置。
+- **常量取证（不靠记忆）**：CLSID 从本机 `HKCR\CLSID` 读出——"File Open Dialog" = `{DC1C5A9C-…}`，"File Save Dialog" = `{C0B4E2F3-…}`（网上常见的 `{C0A651F5-…}` 在本机未注册）；IID 与 vtable 声明顺序取自 mingw-w64 `shobjidl.h`；随后用独立探针把 open / save / folder / 多选四种模式连同 `Show` 的取消与确认路径全部跑通（`GetResult` 返回真实路径、`GetResults` 返回选中项）后才落码。
+- **验证**：`:desktop:compileKotlin` 通过，`:desktop:test` 全绿。老对话框保留为兜底，不会出现"打不开选择器"。
+
 ## v2 — 2026-12-15 覆盖安装 Error 1926 风暴：`<盘符>\Config.Msi` ACL 是根因
 
 症状：覆盖安装（应用内升级或手动装新 MSI）逐文件弹 `Error 1926. Could not set file security for file '<盘符>\Config.Msi\*.rbf'`（Error 5 / 1307），安装最终能完成，但对话框风暴持续了几周。2026-09-22 的修复只覆盖「同版本维护重装」，跨版本升级这条路径没被覆盖。
