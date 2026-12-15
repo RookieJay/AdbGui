@@ -162,7 +162,7 @@ python -m http.server 8000
 - `latest.json` 的 `sha256`/`size` 必须是对 `url` 指向的**那个 msi 文件**重算的——从上个版本复制 manifest 只改 version/url 不改哈希，会下载成功但校验报"文件可能损坏"。
 - 打的 msi 必须是**改完 version= 之后重打的**（`generateVersionProperties` 有 input 声明，正常会自动重生成 `version.properties`；如果应用里显示的版本和包名对不上，`msiexec /a <msi> /qn TARGETDIR=<目录>` 解包后查 jar 里的 `version.properties`）。
 
-**安装上下文要求**：应用内升级是非提权（per-user）跑 msiexec。如果本机曾经用管理员装过（ARP 条目出现在 HKLM 而非 HKCU、且存在管理员属主的 `<盘符>:\Config.Msi`），升级时每个文件会弹 Error 1926。一次性根治：管理员卸载 + 删 `<盘符>:\Config.Msi` + 普通身份重装。**平时安装/升级都别用管理员。**
+**安装上下文要求**：应用内升级是非提权（per-user）跑 msiexec。升级弹 `Error 1926 (Could not set file security … Config.Msi\*.rbf)` 的根因是安装盘卷根的 `<盘符>\Config.Msi` 存在但当前用户不可写（通常由提权安装事务、或被取消/中断的安装事务留下；不一定要求基座是 HKLM 安装）。2026-12-15 起应用内升级传 `MSIFASTINSTALL=7` 不产生回滚备份，已免疫；手动双击 MSI 仍会踩到——删掉该目录（管理员权限）后重装即可。**平时安装/升级都别用管理员。**
 
 ---
 
@@ -177,7 +177,7 @@ python -m http.server 8000
 | 打出来的 exe 是旧代码 | 仓库有未提交改动 / 上次打包缓存 | `./gradlew clean :desktop:packageAppImage` 重打 |
 | 传给脚本的版本和实际发布不符 | 脚本从 `gradle.properties` 读版本，传参只是校验 | 只改 `gradle.properties` 的 `version=`，不匹配会直接报错 |
 | 点"安装更新"后 msiexec 弹帮助框而非安装 UI | `INSTALLDIR` 含空格时被整段加引号，msiexec 判命令行非法（1639） | 已修（JNA ShellExecute 传原始参数串）；如再出现查 `%APPDATA%/AdbGui/logs/` 的 `msiexec /i parameters=` 行 |
-| 升级安装过程中逐文件弹 "Could not set file security ... Error: 5"（1926） | 本机基座是管理员/机器级(HKLM)安装，非提权升级碰旧产品文件 | 管理员卸载现有版本 + 删 `<盘符>:\Config.Msi`，再普通身份重装；详见 §3.5 |
+| 升级安装过程中逐文件弹 "Could not set file security ... Error: 5/1307"（1926） | 安装盘卷根 `<盘符>\Config.Msi` 存在但当前用户不可写（提权/被中断的安装事务遗留）；非提升备份文件设安全描述符全部失败。安装最终仍成功，只是对话框风暴 | 管理员权限删除该 `<盘符>\Config.Msi` 后重装；应用内升级已传 `MSIFASTINSTALL=7` 免疫，手动装 MSI 才需要此清理。设置页会提示该目录不可写。详见 §3.5 |
 
 ---
 
