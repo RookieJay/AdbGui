@@ -69,12 +69,6 @@ class DeviceRepository(
     private val namingAttempts = mutableMapOf<String, Int>()
     private var namingLaunchLive: List<DeviceSnapshot>? = null
 
-    // mDNS auto-connect dedup. [mdnsInFlight] is read/written from the scanner collector
-    // coroutine AND the coroutines it launches — guarded by [mdnsMutex] (independent of
-    // [namingMutex] which guards auto-name bookkeeping above).
-    private val mdnsMutex = Mutex()
-    private val mdnsInFlight = mutableSetOf<String>()
-
     // Wireless endpoints ("ip:port") the user explicitly disconnected from the UI.
     // A manual disconnect is an intent, not an outage: auto-connect paths
     // ([WirelessReconnector], mDNS auto-connect) must skip these endpoints until the
@@ -95,8 +89,17 @@ class DeviceRepository(
             }
         }
         mdnsCollectorJob = mdns?.let { scanner ->
+            val connector = MdnsAutoConnector(
+                history = history,
+                logger = logger,
+                scope = scope,
+                autoConnectEnabled = autoConnectEnabled,
+                isUserDisconnected = ::isUserDisconnected,
+                connect = ::connectWireless,
+                onDiscovered = { _discovered.value = it },
+            )
             scope.launch {
-                scanner.services.collect { handleMdnsServices(it) }
+                scanner.services.collect { connector.handle(it) }
             }
         }
     }
@@ -127,50 +130,6 @@ class DeviceRepository(
         // conflates equal values), so retries are self-scheduled — see [autoName].
         if (launchNaming) {
             merged.filter { it.isLive && it.alias == null }.forEach { namingScope.launch { autoName(it.serial) } }
-        }
-    }
-
-    /**
-     * Handle a fresh snapshot of mDNS services (spec §4.5):
-     *  - Publish all services (port > 0) to [discovered] for UI display.
-     *  - For `_adb-tls-connect._tcp` services whose [MdnsService.deviceSerial] OR host IP
-     *    hits a known history entry (deviceId or wirelessIp): auto-connect via
-     *    [connectWireless]. Dedup with [mdnsInFlight] so the scanner's 10s re-broadcasts
-     *    don't stack concurrent connects to the same endpoint.
-     *  - `_adb._tcp` (legacy) services: published to [discovered] only, never auto-connect.
-     *  - Unknown services (no history hit): published to [discovered] only.
-     */
-    private suspend fun handleMdnsServices(services: List<MdnsService>) {
-        _discovered.value = services
-        if (!autoConnectEnabled()) return
-        val hist = history.load()
-        val knownDeviceIds = hist.mapNotNull { it.deviceId }.toSet()
-        val knownIps = hist.mapNotNull { it.wirelessIp }.toSet()
-        for (svc in services) {
-            if (svc.serviceType != MdnsScanner.SERVICE_TLS) continue
-            val key = "${svc.host}:${svc.port}"
-            val known = (svc.deviceSerial?.let { it in knownDeviceIds } == true) || svc.host in knownIps
-            if (!known) continue
-            // User manually disconnected this endpoint — respect that intent; discovery
-            // (published to [discovered] above) is unaffected, only auto-connect skips.
-            if (isUserDisconnected(key)) continue
-            val inFlight = mdnsMutex.withLock {
-                if (key in mdnsInFlight) true else { mdnsInFlight += key; false }
-            }
-            if (inFlight) continue
-            scope.launch {
-                try {
-                    val r = connectWireless(svc.host, svc.port)
-                    if (r.success) logger.info("mdns auto-connect: ${svc.instanceName} -> $key")
-                    else logger.debug("mdns auto-connect failed for ${svc.instanceName} ($key): ${r.message}")
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.warn("mdns auto-connect threw for ${svc.instanceName} ($key): ${e.message}")
-                } finally {
-                    mdnsMutex.withLock { mdnsInFlight -= key }
-                }
-            }
         }
     }
 
