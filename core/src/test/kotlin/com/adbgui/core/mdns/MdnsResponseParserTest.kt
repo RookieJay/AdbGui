@@ -137,7 +137,7 @@ class MdnsResponseParserTest {
     @Test
     fun real_fixture_parses_structurally() {
         val bytes = java.nio.file.Files.readAllBytes(
-            java.nio.file.Path.of("src/test/resources/fixtures/mdns/mdns_adb_unidentified.bin"))
+            java.nio.file.Path.of("src/test/resources/fixtures/mdns/mdns_response_tls_connect_pjd110.bin"))
         val services = MdnsResponseParser.parse(bytes)
         // 实测：phone 返回 2 个 _adb-tls-connect._tcp 服务实例（含一个 "(2)" 后缀的）
         assertEquals(2, services.size)
