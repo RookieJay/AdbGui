@@ -17,9 +17,12 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedWriter
+import java.io.OutputStreamWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 enum class RecordStatus { RECORDING, STOPPED }
 
@@ -64,14 +67,12 @@ class LogcatRecorder(
                     Files.createDirectories(file.parent)
                     if (append) {
                         val existing = runCatching { Files.size(file) }.getOrDefault(0L)
-                        writer = Files.newBufferedWriter(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
-                        val ts = java.time.LocalDateTime.now().format(
-                            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
-                        )
+                        writer = openWriter(append = true)
+                        val ts = LocalDateTime.now().format(TIMESTAMP)
                         writer?.write("--------- adbgui session start $ts serial=$serial\n")
                         existing
                     } else {
-                        writer = Files.newBufferedWriter(file, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+                        writer = openWriter(append = false)
                         0L
                     }
                 }
@@ -119,11 +120,11 @@ class LogcatRecorder(
                 withContext(io) {
                     val s = commands.streamLogcat(serial)
                     stream = s
+                    // 重连成功即清掉上一次断流的 error —— 否则状态永远停在过去某次失败上。
+                    if (_state.value.error != null) _state.value = _state.value.copy(error = null)
                     // spec §3.5：重连标记每次实际重连写一次（不是在每次退避前）
                     if (!firstAttempt) {
-                        val ts = java.time.LocalDateTime.now().format(
-                            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
-                        )
+                        val ts = LocalDateTime.now().format(TIMESTAMP)
                         writer?.write("--------- adbgui reconnect $ts serial=$serial\n")
                     }
                     firstAttempt = false
@@ -172,8 +173,24 @@ class LogcatRecorder(
         }
     }
 
+    /** 64KB 缓冲：默认 8KB 在 burst 洪流下 syscall 过于频繁。UTF-8 与
+     *  `Files.newBufferedWriter` 的默认一致（落盘内容不变）。 */
+    private fun openWriter(append: Boolean): BufferedWriter {
+        val opts = if (append) {
+            arrayOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)
+        } else {
+            arrayOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+        }
+        return BufferedWriter(
+            OutputStreamWriter(Files.newOutputStream(file, *opts), Charsets.UTF_8),
+            WRITE_BUFFER_BYTES,
+        )
+    }
+
     companion object {
         const val ROTATION_BYTES: Long = 100L * 1024 * 1024
         private const val FLUSH_INTERVAL_MS = 1000L
+        private const val WRITE_BUFFER_BYTES = 64 * 1024
+        private val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
     }
 }

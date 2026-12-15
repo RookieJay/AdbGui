@@ -90,6 +90,41 @@ class LogcatRecorderTest {
         assertFalse(text.contains(line2))   // 轮转后不再写旧文件
     }
 
+    @Test fun start_is_idempotent() = runTest {
+        val runner = FakeAdbProcessRunner()
+        runner.setStreamLines(listOf(line1))
+        val dir = Files.createTempDirectory("adbgui-rec")
+        val f = dir.resolve("r.log")
+        f.writeText("old line\n")
+        val r = recorder(runner, this, f, append = true)
+        r.start("abc"); r.start("abc")
+        advanceUntilIdle()
+        r.stop(null)
+        // 每次实际起录写一次 session start marker —— 第二次 start 若重复起录会多一条
+        val text = Files.readString(f)
+        assertEquals(1, text.lines().count { it.startsWith("--------- adbgui session start") })
+    }
+
+    @Test fun connection_error_is_cleared_after_successful_reconnect() = runTest {
+        val runner = FakeAdbProcessRunner()
+        runner.setStreamLines(listOf(line1))
+        var adbFails = true
+        val cmd = CommandRunner(
+            { if (adbFails) error("adb exploded") else adb },
+            runner, NoopLogger, this, CommandRunner.AdbServerStarter {},
+        )
+        val dir = Files.createTempDirectory("adbgui-rec")
+        val r = LogcatRecorder(cmd, NoopLogger, this, io = Dispatchers.Unconfined, file = dir.resolve("r.log"))
+        r.start("abc")
+        runCurrent()
+        assertTrue(r.state.value.error != null, "first attempt should record the connection error")
+        adbFails = false
+        advanceTimeBy(1500); runCurrent()      // backoff(1s) → 重连成功
+        assertEquals(null, r.state.value.error, "error must be cleared once the stream reconnects")
+        assertEquals(RecordStatus.RECORDING, r.state.value.status)
+        r.stop(null)
+    }
+
     @Test fun write_failure_sets_error_and_stops() = runTest {
         val runner = FakeAdbProcessRunner()
         runner.setStreamLines(listOf(line1))
