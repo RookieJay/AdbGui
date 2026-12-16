@@ -172,6 +172,7 @@ class LogcatRecordingManager(
         mutex.withLock {
             autoRecorders.keys.toList().forEach { stopAutoLocked(it) }
         }
+        logger.info("logcat recordings flushed on shutdown")
     }
 
     companion object {
