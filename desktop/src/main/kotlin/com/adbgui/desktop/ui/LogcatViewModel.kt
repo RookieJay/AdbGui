@@ -10,6 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.BufferedWriter
 import java.io.FileWriter
@@ -120,6 +122,15 @@ class LogcatViewModel(
     }
 
     fun stopRecording() { scope.launch { recording.stopManual("user") } }
+
+    // --- 后台自动录制开关（spec §3.3）：默认关，需要时才打开；Logcat 页与设置页共用同一设置项 ---
+    /** 冷 Flow 而非 `stateIn`：`stateIn` 会在注入的 scope 里挂一条永不结束的协程，
+     *  `runTest` 收尾时每个用例都报 UncompletedCoroutinesError。UI 用
+     *  `collectAsState(initial = autoRecordEnabled())` 接。 */
+    val autoRecord: kotlinx.coroutines.flow.Flow<Boolean> =
+        store.state.map { it.logcatAutoRecord }.distinctUntilChanged()
+    fun autoRecordEnabled(): Boolean = store.state.value.logcatAutoRecord
+    fun setAutoRecord(enabled: Boolean) = scope.launch { store.update { it.copy(logcatAutoRecord = enabled) } }
 
     // --- 过滤持久化（spec D4：500ms 防抖；失败静默降级 log warn） ---
     private var persistJob: Job? = null

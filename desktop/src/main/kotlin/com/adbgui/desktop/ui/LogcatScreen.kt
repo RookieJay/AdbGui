@@ -204,6 +204,34 @@ fun LogcatScreen(vm: LogcatViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
+            // 后台自动录制到电脑（spec §3.3"行车记录仪"）：默认关，需要时在此打开（与设置页是同一
+            // 设置项）。打开后设备一上线就后台落盘；"后台录制中"表示当前确有设备在录，点击打开录制目录。
+            val autoRecord by vm.autoRecord.collectAsState(initial = vm.autoRecordEnabled())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tooltip(text = { Strings.t("logcat_auto_record_desc") }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            Strings.t("logcat_auto_record_toggle"),
+                            Modifier.clickable { vm.setAutoRecord(!autoRecord) }.padding(vertical = 2.dp),
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Switch(
+                            checked = autoRecord,
+                            onCheckedChange = { vm.setAutoRecord(it) },
+                            modifier = Modifier.size(40.dp, 24.dp),
+                        )
+                    }
+                }
+                if (autoRecordStates.isNotEmpty()) {
+                    Text(
+                        Strings.t("auto_recording"),
+                        Modifier.clickable { revealFile(File(vm.recordingsDir.toAbsolutePath().toString())) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.primary,
+                    )
+                }
+            }
             if (status == LogcatStatus.RECONNECTING || status == LogcatStatus.FAILED) {
                 Surface(color = MaterialTheme.colors.background, modifier = Modifier.fillMaxWidth()) {
                     Text(Strings.t("reconnecting_logcat"), Modifier.padding(6.dp), style = MaterialTheme.typography.caption)
@@ -233,15 +261,7 @@ fun LogcatScreen(vm: LogcatViewModel, modifier: Modifier = Modifier) {
                 SavedFileBanner(path = f.absolutePath, onOpen = { openFile(f) }, onReveal = { revealFile(f) })
             }
             exportError?.let { msg -> InlineMessageBanner(msg, MessageKind.Error) }
-            if (autoRecordStates.isNotEmpty()) {
-                Text(
-                    Strings.t("auto_recording"),
-                    Modifier.padding(start = 4.dp).clickable { revealFile(File(vm.recordingsDir.toAbsolutePath().toString())) }
-                        .padding(4.dp),
-                    style = MaterialTheme.typography.caption,
-                    color = MaterialTheme.colors.primary,
-                )
-            }
+
             // App-not-running soft hint: user picked an app but no lines match AND the
             // controller's resolved-pid set is empty (pidof couldn't find a running process).
             // Don't show when lines exist (the app IS running, logs are just filtered out).

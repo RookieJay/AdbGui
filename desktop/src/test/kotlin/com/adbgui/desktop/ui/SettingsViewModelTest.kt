@@ -98,7 +98,7 @@ class SettingsViewModelTest {
         vm.setLogcatAutoRecord(false)
         advanceUntilIdle()
         assertEquals(false, store.state.value.logcatAutoRecord)
-        // 序列化默认值（true）也不丢
+        // 序列化默认值（false）也不丢
         vm.setLogcatAutoRecord(true)
         advanceUntilIdle()
         assertEquals(true, store.state.value.logcatAutoRecord)

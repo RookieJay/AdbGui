@@ -3,6 +3,13 @@
 记录 v1 的功能、真机测试发现并修复的问题、以及后续增强。便于排查与维护。
 设计依据：`docs/superpowers/specs/2026-08-14-adb-gui-design.md`。
 
+## v2 — 2026-12-18 自动录制 logcat 到电脑改为默认关，Logcat 页加开关
+
+- **行为变更**：设备上线后自动在后台把 logcat 落盘（"行车记录仪"）改为**默认关闭**（`Settings.logcatAutoRecord` 默认 `false`），需要时再打开。手动录制（红点按钮）和"导出"不受影响。
+- **Logcat 页新增开关**：工具栏下方一行"自动录制到电脑"开关，与设置页「自动录制设备日志」是同一设置项、状态互相同步；原有的"后台录制中"提示并入该行（仍在录时显示，点击打开录制目录）。悬停显示说明（应用需保持运行、保留 7 天、单文件 100 MB 轮转）。
+- **已有安装**：旧版本已把 `true` 显式写进 `settings.json`，升级后沿用已存的值——想关掉在 Logcat 页或设置页关一次即可。
+- 测试：`SettingsStoreTest`（缺字段的旧配置 → 默认 false；true/false 往返）、`LogcatRecordingManagerTest.auto_record_off_by_default_starts_nothing_until_enabled`、`LogcatViewModelTest.setAutoRecord_persists_and_default_is_off`；其余 auto 用例改为显式打开开关。
+
 ## v2 — 2026-12-15 技术债清理（录制 / mDNS / 仓库拆分）
 
 集中清掉 v2 各轮终审遗留的 can-ride 项。均按 CLAUDE.md 走 TDD（先红后绿），`:core:test` + `:desktop:test` 全绿。

@@ -63,8 +63,9 @@ data class Settings(
      *  at LogcatController construction, so a change takes effect on next app start. */
     val logcatRingCap: Int = 50000,
     /** 设备上线时自动后台录制其 logcat 到 logcat-recordings/（"行车记录仪"，spec §3.3）。
-     *  仅应用运行期间有效；auto 文件保留 7 天、单文件 100 MB 轮转。 */
-    val logcatAutoRecord: Boolean = true,
+     *  默认关——需要时由用户在 Logcat 页/设置页打开；仅应用运行期间有效；auto 文件保留 7 天、
+     *  单文件 100 MB 轮转。 */
+    val logcatAutoRecord: Boolean = false,
     /** 录制文件存放目录（null = 默认 <配置目录>/logcat-recordings；spec 2026-10-10 D2）。 */
     val logcatRecordingsDir: String? = null,
     /** auto 录制总占用上限（MB）。超出删最旧 auto 文件；manual 永不自动删（spec 2026-10-10 D4）。 */

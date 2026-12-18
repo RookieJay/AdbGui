@@ -19,6 +19,7 @@ import com.adbgui.core.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -386,5 +387,22 @@ class LogcatViewModelTest {
         assertEquals(setOf(com.adbgui.core.domain.LogcatLevel.I), testVm.initialFilters.levelSet)
         assertEquals(listOf("noise"), testVm.initialFilters.tagExcludes)
         testVm.stop()
+    }
+
+    @Test fun setAutoRecord_persists_and_default_is_off() = runTest {
+        val st = store()
+        val runner = FakeAdbProcessRunner()
+        val vm = LogcatViewModel(controller(runner, this), recordingManager(runner, backgroundScope),
+            repo(runner, backgroundScope), st, MutableStateFlow("abc"), MutableStateFlow(true), this)
+        // 默认关：不主动落盘；UI 初值与冷 Flow 当前值一致
+        assertEquals(false, vm.autoRecordEnabled())
+        assertEquals(false, vm.autoRecord.first())
+        vm.setAutoRecord(true)
+        advanceUntilIdle()
+        assertEquals(true, st.state.value.logcatAutoRecord)
+        vm.setAutoRecord(false)
+        advanceUntilIdle()
+        assertEquals(false, st.state.value.logcatAutoRecord)
+        vm.stop()
     }
 }

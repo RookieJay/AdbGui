@@ -42,13 +42,16 @@ class LogcatRecordingManagerTest {
     private fun noHistory(p: java.nio.file.Path): DeviceHistoryStore =
         DeviceHistoryStore(p, clock = { 0L }, io = Dispatchers.Unconfined)
 
-    private fun manager(
+    /** auto 录制默认关（2026-12-18）：测 auto 行为的用例经 [autoRecord] 显式打开。 */
+    private suspend fun manager(
         runner: FakeAdbProcessRunner, scope: kotlinx.coroutines.CoroutineScope, dir: java.nio.file.Path,
         tracker: FakeTracker = FakeTracker(),
         history: DeviceHistoryStore = noHistory(dir),
+        autoRecord: Boolean = true,
     ): LogcatRecordingManager {
         val cmd = CommandRunner({ adb }, runner, NoopLogger, scope, CommandRunner.AdbServerStarter {})
         val settings = SettingsStore(dir, io = Dispatchers.Unconfined)
+        settings.update { it.copy(logcatAutoRecord = autoRecord) }
         return LogcatRecordingManager(cmd, tracker, settings, history, NoopLogger, scope, dir, io = Dispatchers.Unconfined)
     }
 
@@ -293,16 +296,16 @@ class LogcatRecordingManagerTest {
         advanceUntilIdle()
     }
 
-    @Test fun auto_record_disabled_setting_starts_nothing() = runTest {
+    @Test fun auto_record_off_by_default_starts_nothing_until_enabled() = runTest {
         val runner = FakeAdbProcessRunner(); runner.setStreamLines(listOf(line1))
         val dir = Files.createTempDirectory("adbgui-rec")
         val tracker = FakeTracker()
         val cmd = CommandRunner({ adb }, runner, NoopLogger, this, CommandRunner.AdbServerStarter {})
-        val settings = SettingsStore(dir, io = Dispatchers.Unconfined)
-        settings.update { it.copy(logcatAutoRecord = false) }
+        val settings = SettingsStore(dir, io = Dispatchers.Unconfined)   // 全新安装：settings.json 不存在
         val m = LogcatRecordingManager(cmd, tracker, settings, noHistory(dir), NoopLogger, this, dir, io = Dispatchers.Unconfined)
         tracker.devices.value = listOf(DeviceSnapshot("abc", DeviceStatus.ONLINE))
         advanceUntilIdle()
+        assertTrue(m.autoStates.value.isEmpty(), "默认不落盘：设备上线也不起 auto 录制")
         assertEquals(0, dir.resolve("auto").toFile().listFiles { f -> f.name.startsWith("abc_") }?.size ?: 0)
         // 运行时打开开关 → 立即补启（spec §3.2）
         settings.update { it.copy(logcatAutoRecord = true) }
@@ -338,6 +341,7 @@ class LogcatRecordingManagerTest {
         val tracker = FakeTracker()
         val cmd = CommandRunner({ adb }, runner, NoopLogger, this, CommandRunner.AdbServerStarter {})
         val settings = SettingsStore(dir, io = Dispatchers.Unconfined)
+        settings.update { it.copy(logcatAutoRecord = true) }
         // line1 ≈ 40 chars：阈值取 1 行字节数 → 写完第 1 行即轮转
         val m = LogcatRecordingManager(cmd, tracker, settings, noHistory(dir), NoopLogger, this, dir,
             io = Dispatchers.Unconfined, rotationBytes = line1.length + 1L)
@@ -493,6 +497,7 @@ class LogcatRecordingManagerTest {
         val tracker = FakeTracker()
         val cmd = CommandRunner({ adb }, runner, NoopLogger, this, CommandRunner.AdbServerStarter {})
         val settings = SettingsStore(dir, io = Dispatchers.Unconfined)
+        settings.update { it.copy(logcatAutoRecord = true) }
         val m = LogcatRecordingManager(cmd, tracker, settings, noHistory(dir), NoopLogger, this, dir,
             io = Dispatchers.Unconfined, rotationBytes = line1.length + 1L)
         tracker.devices.value = listOf(DeviceSnapshot("abc", DeviceStatus.ONLINE))
@@ -529,6 +534,7 @@ class LogcatRecordingManagerTest {
         val tracker = FakeTracker()
         val cmd = CommandRunner({ adb }, runner, NoopLogger, this, CommandRunner.AdbServerStarter {})
         val settings = SettingsStore(dir1, io = Dispatchers.Unconfined)
+        settings.update { it.copy(logcatAutoRecord = true) }
         val m = LogcatRecordingManager(cmd, tracker, settings, noHistory(dir1), NoopLogger, this, dir1, io = Dispatchers.Unconfined)
         tracker.devices.value = listOf(DeviceSnapshot("abc", DeviceStatus.ONLINE))
         advanceUntilIdle()

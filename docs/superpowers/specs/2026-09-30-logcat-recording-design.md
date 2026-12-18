@@ -115,8 +115,10 @@ class LogcatRecordingManager(
 ```kotlin
 /** 设备上线时自动后台录制其 logcat 到 logcat-recordings/（"行车记录仪"模式）。
  *  应用运行期间有效；auto 文件保留 7 天、单文件 100 MB 轮转。 */
-val logcatAutoRecord: Boolean = true,
+val logcatAutoRecord: Boolean = false,
 ```
+
+> **2026-12-18 变更**：默认值由 `true` 改为 `false`——自动落盘改为用户按需打开。同时 Logcat 页工具栏下方新增同一开关（"自动录制到电脑"，与设置页共用 `logcatAutoRecord`，状态互相同步）。注意：旧版本安装已把 `true` 显式写入 settings.json，升级后保持用户已存的值，不会被新默认值改掉。
 
 设置页（`SettingsScreen`）新增开关"自动录制设备日志"，带说明文案（含"应用需保持运行"）。常量（7 天 / 100 MB）为编译期常量，不做设置项（YAGNI）。
 

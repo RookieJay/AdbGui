@@ -75,15 +75,15 @@ class SettingsStoreTest {
     fun logcat_auto_record_default_and_round_trip() = runTest {
         val dir = Files.createTempDirectory("logcat-auto")
         val store = SettingsStore(dir, io = kotlinx.coroutines.Dispatchers.Unconfined)
-        // Old-format JSON without logcatAutoRecord key → default true
+        // Old-format JSON without logcatAutoRecord key → default false (off unless the user opts in)
         val oldJson = """{"logcatRingCap": 50000}"""
         Files.writeString(dir.resolve("settings.json"), oldJson)
         val loaded = store.load()
-        assertEquals(true, loaded.logcatAutoRecord)
-        // Save with explicit false + reload → round-trips as false
-        store.save(loaded.copy(logcatAutoRecord = false))
+        assertEquals(false, loaded.logcatAutoRecord)
+        // Save with explicit true + reload → round-trips as true
+        store.save(loaded.copy(logcatAutoRecord = true))
         val reloaded = SettingsStore(dir, io = kotlinx.coroutines.Dispatchers.Unconfined).load()
-        assertEquals(false, reloaded.logcatAutoRecord)
+        assertEquals(true, reloaded.logcatAutoRecord)
     }
 
     @Test
